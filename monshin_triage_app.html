@@ -49,6 +49,11 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
 .row2{display:flex;gap:12px;}
 .row2 .btn{flex:1;}
 .footer-nav{margin-top:auto;padding-top:22px;display:flex;gap:12px;}
+.staffbox{max-width:600px;margin:36px auto 0;border:2px dashed var(--blue);border-radius:14px;
+  padding:16px 18px;background:#f3f8fc;text-align:left;}
+.staffbox .lbl{font-weight:700;color:var(--blue);font-size:17px;margin:0 0 10px;}
+.staffbox .btn{margin:0;}
+.staffbox .note{font-size:14px;color:var(--sub);margin:10px 0 0;line-height:1.6;}
 .linkbtn{background:none;border:none;color:var(--sub);font-size:17px;text-decoration:underline;cursor:pointer;padding:10px;}
 .speak{background:#fff;border:2px solid var(--teal);color:var(--teal);border-radius:10px;
   font-size:17px;font-weight:700;padding:8px 14px;cursor:pointer;margin-bottom:10px;}
@@ -101,10 +106,54 @@ input[type=text],input[type=url],input[type=password],select{width:100%;font-siz
 label.fl{font-size:18px;font-weight:700;color:var(--sub);}
 .center{text-align:center;}
 .affil{font-size:15px;color:var(--sub);text-align:center;margin-top:18px;}
+
+/* ===== sGA判定パネル（医療者用サマリー上部） ===== */
+.sga-wrap{border:3px solid var(--blue);border-radius:14px;padding:12px 14px;margin:12px 0;background:#fff;}
+.sga-wrap h3{margin:0 0 6px;font-size:20px;color:var(--blue);}
+.sga-big{min-height:176px;border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;padding:10px 12px;margin:6px 0 12px;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.sga-big .mark{font-size:30px;line-height:1;}
+.sga-big .word{font-size:76px;font-weight:800;line-height:1.05;letter-spacing:1px;}
+.sga-big .sub{font-size:19px;font-weight:700;margin-top:4px;}
+.sga-fit{background:#009E73;color:#fff;}
+.sga-unfit{background:#E69F00;color:#1a1a1a;}
+.sga-frail{background:#D55E00;color:#fff;}
+.sga-none{background:#f5f7fa;color:var(--ink);border:3px dashed var(--blue);}
+.sga-none .word{font-size:36px;}
+.cirs-row{margin:10px 0 2px;font-size:19px;font-weight:700;}
+.cirs-row small{font-weight:400;color:var(--sub);font-size:16px;}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 8px;}
+.chip{min-width:52px;height:52px;font-size:22px;font-weight:700;border:3px solid var(--line);border-radius:12px;
+  background:#fff;color:var(--ink);cursor:pointer;padding:0 8px;}
+.chip.sel{background:var(--blue);border-color:var(--blue);color:#fff;}
+.chip:disabled{opacity:.45;}
+.chip.phys{min-width:150px;height:60px;font-size:26px;flex:1;}
+table.crit td.okc{font-weight:700;}
+
+/* ===== 結果カード（スクリーンショット・PDF・テキスト保存用） ===== */
+#resultcard{display:none;}
+#resultcard.on{display:block;position:fixed;top:0;left:0;right:0;bottom:0;background:#fff;overflow:auto;
+  z-index:1000;-webkit-overflow-scrolling:touch;}
+.rc{max-width:820px;margin:0 auto;padding:14px 20px 40px;}
+.rc-bar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:6px;}
+.rc-bar .btn{flex:1;min-width:180px;margin:4px 0;text-align:center;}
+.rc-hint{font-size:15px;color:var(--sub);margin:0 0 12px;line-height:1.5;}
+.rc-title{font-size:22px;font-weight:800;color:var(--blue);border-bottom:3px solid var(--blue);padding-bottom:6px;}
+.rc-meta{font-size:18px;margin:8px 0 6px;}
+.rc-note{font-size:14px;color:var(--sub);margin-top:12px;line-height:1.5;}
+@page{size:A4;margin:12mm;}
+@media print{
+  html,body{background:#fff;}
+  #app{display:none !important;}
+  .noprint{display:none !important;}
+  #resultcard.on{position:static;overflow:visible;display:block;}
+  .rc{padding:0;max-width:none;}
+}
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="resultcard"></div>
 <script>
 'use strict';
 /* =====================================================================
@@ -127,7 +176,9 @@ label.fl{font-size:18px;font-weight:700;color:var(--sub);}
 ===================================================================== */
 
 var LSKEY = 'monshinTriage_settings_v1';
-var APP_VERSION = 'triage-B-1.2';
+var APP_VERSION = 'triage-B-1.5';
+var DRAFT_KEY = 'monshinTriage_draft_v1';
+var DRAFT_TTL_MS = 24*60*60*1000;   // 途中回答の自動保存は24時間で破棄
 
 /* ---------------- 状態 ---------------- */
 var S = {
@@ -138,17 +189,18 @@ var S = {
   acuteSymptoms:[], acuteTiming:null,
   mc:{skipped:false, wordset:null, words:[], recall:[false,false,false], clock:null, redoUsed:false, done:false},
   staffMemo:'', idx:0, hist:[], sent:false,
-  timing:{startMs:null, lastMs:null, lastKey:null, perSec:{}}   // 所要時間（②）
+  timing:{startMs:null, lastMs:null, lastKey:null, perSec:{}},   // 所要時間（②）
+  cirs:{g34:null, g2:null},   // CIRS-G（sGA判定用・医療者が入力）
+  sgaPhys:null                // 医療者自身のsGA判定（fit/unfit/frail・任意・アプリ判定を見た後に選択）
 };
 (function loadSettings(){
   try{
     var s = JSON.parse(localStorage.getItem(LSKEY)||'{}');
     if(s.gasUrl) S.gasUrl = s.gasUrl;
-    if(s.staffCode) S.staffCode = s.staffCode;
   }catch(e){}
 })();
 function saveSettings(){
-  try{ localStorage.setItem(LSKEY, JSON.stringify({gasUrl:S.gasUrl, staffCode:S.staffCode})); }catch(e){}
+  try{ localStorage.setItem(LSKEY, JSON.stringify({gasUrl:S.gasUrl})); }catch(e){}
 }
 
 /* ---------------- 6問トリアージ ---------------- */
@@ -544,6 +596,452 @@ function buildAlerts(){
   return A;
 }
 
+/* ---------------- sGA判定（Merli 2021 Table 1 準拠・医療者画面） ---------------- */
+function ageLabel(){ return {'<80':'80歳未満','80-84':'80〜84歳','85+':'85歳以上'}[S.ageBand] || '未設定'; }
+function sgaCompute(){
+  var a = adlSum(), i = iadlSum(), c = S.cirs;
+  var r = {label:'', code:'', note:'', rows:[], rule:'', older:false, over14:false};
+  if(!S.ageBand){ r.code='age_missing'; r.note='年齢区分が未設定です'; return r; }
+  r.older = (S.ageBand !== '<80');
+  if(a.answered < 6 || i.answered < 8){
+    r.code = 'adl_iadl_incomplete';
+    r.note = 'ADL/IADLに未聴取の項目があります（ADL ' + a.answered + '/6、IADL ' + i.answered + '/8）。全項目の聴取（詳細モード）で判定できます';
+    return r;
+  }
+  if(c.g34 == null || c.g2 == null){
+    r.code = 'cirs_missing';
+    r.note = 'CIRS-Gの2つの欄を入力すると表示されます';
+    return r;
+  }
+  r.over14 = (c.g34 + c.g2 > 14);
+  if(!r.older){
+    r.rows = [
+      {name:'ADL 自立項目数',           val:a.sum + ' / 6', basis:'5以上',  ok: a.sum >= 5},
+      {name:'IADL 自立項目数',          val:i.sum + ' / 8', basis:'6以上',  ok: i.sum >= 6},
+      {name:'CIRS-G grade 3〜4 の系統数', val:String(c.g34),  basis:'0',      ok: c.g34 === 0},
+      {name:'CIRS-G grade 2 の系統数',    val:String(c.g2),   basis:'8以下',  ok: c.g2 <= 8}
+    ];
+    r.rule = '80歳未満：4つすべて満たせば fit、1つでも外れれば unfit（frail にはならない）';
+  }else{
+    r.rows = [
+      {name:'ADL 自立項目数',           val:a.sum + ' / 6', basis:'6（全項目自立）', ok: a.sum === 6},
+      {name:'IADL 自立項目数',          val:i.sum + ' / 8', basis:'8（全項目自立）', ok: i.sum === 8},
+      {name:'CIRS-G grade 3〜4 の系統数', val:String(c.g34),  basis:'0',              ok: c.g34 === 0},
+      {name:'CIRS-G grade 2 の系統数',    val:String(c.g2),   basis:'4以下',          ok: c.g2 < 5}
+    ];
+    r.rule = '80歳以上：4つすべて満たせば unfit、1つでも外れれば frail（fit にはならない）';
+  }
+  var allOk = r.rows.every(function(x){ return x.ok; });
+  r.label = r.older ? (allOk ? 'unfit' : 'frail') : (allOk ? 'fit' : 'unfit');
+  r.code = 'ok';
+  return r;
+}
+function sgaBigHtml(sg){
+  if(sg.code !== 'ok'){
+    var w = (sg.code === 'cirs_missing') ? '判定待ち' : '判定不可';
+    return '<div class="sga-big sga-none"><div class="word">' + w + '</div><div class="sub">' + esc(sg.note) + '</div></div>';
+  }
+  var mark = {fit:'●', unfit:'▲', frail:'■'}[sg.label];
+  var sub = sg.older
+    ? (sg.label === 'unfit' ? '80歳以上・4基準をすべて満たす' : '80歳以上・満たさない基準あり')
+    : (sg.label === 'fit'   ? '80歳未満・4基準をすべて満たす' : '80歳未満・満たさない基準あり');
+  return '<div class="sga-big sga-' + sg.label + '"><div class="mark">' + mark + '</div>' +
+         '<div class="word">' + sg.label + '</div>' +
+         '<div class="sub">アプリ判定（Merli 2021準拠）　' + sub + '</div></div>';
+}
+function sgaCritHtml(sg){
+  if(sg.code !== 'ok') return '';
+  return '<table class="sm crit"><tr><th>項目</th><th>今回の値</th><th>基準</th><th>結果</th></tr>' +
+    sg.rows.map(function(x){
+      return '<tr><td>' + esc(x.name) + '</td><td><b>' + esc(x.val) + '</b></td><td>' + esc(x.basis) + '</td>' +
+             '<td class="okc">' + (x.ok ? '✔ 満たす' : '✖ 満たさない') + '</td></tr>';
+    }).join('') + '</table>' +
+    '<p style="font-size:15px;color:var(--sub);margin:6px 0 0;">' + esc(sg.rule) + '</p>' +
+    (sg.over14 ? '<div class="warnbox">⚠️ CIRS-Gの合計が14系統を超えています。入力を確認してください。</div>' : '');
+}
+function chipsHtml(kind, cur){
+  var h = '<div class="chips">';
+  for(var k = 0; k <= 14; k++){
+    h += '<button class="chip' + (cur === k ? ' sel' : '') + '"' + (S.sent ? ' disabled' : '') +
+         ' onclick="setCirs(\'' + kind + '\',' + k + ')">' + k + '</button>';
+  }
+  return h + '</div>';
+}
+function physLine(sg){
+  if(S.sgaPhys == null) return '';
+  var t = '先生の判定：' + S.sgaPhys;
+  if(sg.code === 'ok') t += (sg.label === S.sgaPhys ? '　→ ✔ アプリ判定と一致' : '　→ ✖ アプリ判定（' + sg.label + '）と不一致');
+  return t;
+}
+function physMatch(sg){
+  if(S.sgaPhys == null || sg.code !== 'ok') return '';
+  return (sg.label === S.sgaPhys) ? 1 : 0;
+}
+function sgaPanelHtml(){
+  var sg = sgaCompute();
+  var phys = ['fit','unfit','frail'].map(function(v){
+    return '<button class="chip phys' + (S.sgaPhys === v ? ' sel' : '') + '"' + (S.sent ? ' disabled' : '') +
+           ' onclick="setPhys(\'' + v + '\')">' + v + '</button>';
+  }).join('');
+  return '<div class="sga-wrap"><h3>sGA判定（アプリ算出・Merli 2021準拠）</h3>' +
+    sgaBigHtml(sg) +
+    '<div class="cirs-row">CIRS-G　grade 3〜4 の系統数 <small>（14系統中・重度／極めて重度）</small></div>' + chipsHtml('g34', S.cirs.g34) +
+    '<div class="cirs-row">CIRS-G　grade 2 の系統数 <small>（中等度）</small></div>' + chipsHtml('g2', S.cirs.g2) +
+    sgaCritHtml(sg) +
+    '<div class="cirs-row" style="margin-top:14px;">先生の判定 <small>（アプリ判定を見たあとで選択・任意。もう一度押すと未選択に戻る）</small></div>' +
+    '<div class="chips">' + phys + '</div>' +
+    (S.sgaPhys != null
+      ? '<div class="' + (physMatch(sg) === 0 ? 'warnbox' : 'info') + '">' + esc(physLine(sg)) + '</div>'
+      : '') +
+    (S.sent
+      ? '<div class="warnbox">送信済みのため、CIRS-Gと先生の判定は変更できません。</div>'
+      : '<p style="font-size:15px;color:var(--sub);margin:8px 0;">※ CIRS-G未入力でも送信・保存できます（sGA判定は空欄になります）。CIRS-Gと先生の判定は、送信前に入力してください（送信後は変更できません）。</p>') +
+    '<button class="btn primary small" onclick="openCard()">結果カードを開く（PDF・テキスト保存／スクリーンショット）</button>' +
+    '</div>';
+}
+function setPhys(v){
+  if(S.sent) return;
+  S.sgaPhys = (S.sgaPhys === v) ? null : v;
+  updateSga();
+}
+function setCirs(kind, v){
+  if(S.sent) return;
+  S.cirs[kind] = v;
+  updateSga();
+}
+function updateSga(){
+  var el = document.getElementById('sgapanel');
+  if(el) el.innerHTML = sgaPanelHtml();
+  var pb = document.querySelector('#payloadbox pre');
+  if(pb) pb.textContent = JSON.stringify(buildPayload(), null, 1);
+}
+
+/* ---------------- 結果カード（スクショ／PDF／テキスト保存） ---------------- */
+function cardBodyHtml(){
+  var sg = sgaCompute(), a = adlSum(), i = iadlSum(), c = S.cirs, drf = drfSuspect();
+  var modeLabel = {self:'本人', family:'家族（発症前baseline聴取）', staff:'医療者補助', both:'本人＋家族'}[S.mode] || '—';
+  return '<div class="rc-title">高齢DLBCL 治療前評価（問診アプリ）結果カード</div>' +
+    '<div class="rc-meta"><b>研究ID：' + esc(S.researchId || '未設定') + '</b>　／　入力時期：' + quarterStr(new Date()) +
+    '　／　年齢区分：' + esc(ageLabel()) + '</div>' +
+    sgaBigHtml(sg) + sgaCritHtml(sg) +
+    '<table class="sm" style="margin-top:10px;"><tr><th>ADL 自立</th><th>IADL 自立</th><th>CIRS-G grade 3〜4</th><th>CIRS-G grade 2</th></tr>' +
+    '<tr><td><b>' + a.sum + ' / 6</b>（聴取 ' + a.answered + '）</td><td><b>' + i.sum + ' / 8</b>（聴取 ' + i.answered + '）</td>' +
+    '<td><b>' + (c.g34 == null ? '未入力' : c.g34) + '</b></td><td><b>' + (c.g2 == null ? '未入力' : c.g2) + '</b></td></tr></table>' +
+    '<table class="sm" style="margin-top:10px;">' +
+    '<tr><td>先生の判定（後から選択）</td><td><b>' + (S.sgaPhys == null ? '未選択' : esc(physLine(sg).replace('先生の判定：', ''))) + '</b></td></tr>' +
+    '<tr><td>病勢由来frailty疑い（自動検出）</td><td><b>' + (drf.length ? '疑いあり' : '自動検出なし') + '</b></td></tr>' +
+    '<tr><td>入力者</td><td>' + modeLabel + '</td></tr></table>';
+}
+function openCard(){
+  var el = document.getElementById('resultcard');
+  el.innerHTML = '<div class="rc">' +
+    '<div class="rc-bar noprint">' +
+      '<button class="btn primary small" onclick="savePdf()">PDFを作成（保存・共有）</button>' +
+      '<button class="btn secondary small" onclick="saveText()">テキストで保存</button>' +
+      '<button class="btn secondary small" onclick="printCard()">印刷</button>' +
+      '<button class="btn secondary small" onclick="closeCard()">閉じる</button>' +
+    '</div>' +
+    '<p class="rc-hint noprint">📄 PDF：入力内容の全項目つき（2ページ以上）。作成後の共有メニューから AirDrop・メール・ファイルへ　／　📝 テキスト：同じ内容をテキストで　／　📷 スクリーンショットはiPad標準の操作で。CIRS-G未入力でも作成できます。</p>' +
+    '<div id="rcmsg" class="noprint"></div>' +
+    cardBodyHtml() +
+    '<div id="rctextwrap" class="noprint" style="display:none;"><p class="rc-hint">自動で保存できませんでした。下の文章を全選択してコピーしてください。</p>' +
+    '<textarea id="rctext" readonly style="width:100%;height:220px;font-size:15px;"></textarea></div>' +
+    '<p class="rc-note">この結果はアプリによる参考判定であり、治療可否を自動的に決定するものではありません。CFS・病勢由来frailty・本人希望を含め、治療前カンファレンスで最終判断してください。氏名・カルテID・生年月日は含まれません。<br>旭川赤十字病院 血液腫瘍内科　' + APP_VERSION + '</p>' +
+    '</div>';
+  el.className = 'on';
+  el.scrollTop = 0;
+}
+function closeCard(){
+  var el = document.getElementById('resultcard');
+  el.className = ''; el.innerHTML = '';
+}
+function printCard(){
+  var el = document.getElementById('resultcard');
+  if(el.className !== 'on') openCard();
+  setTimeout(function(){ window.print(); }, 250);
+}
+function cardMsg(html){ var m = document.getElementById('rcmsg'); if(m) m.innerHTML = html; }
+function fileBase(){
+  var id = String(S.researchId || '').replace(/[^A-Za-z0-9_-]/g, '') || 'case';
+  return 'sGA_' + id + '_' + quarterStr(new Date());
+}
+
+/* ---- 入力内容の一覧（PDF・テキスト共通。医療者メモは含めない） ---- */
+function detailSections(){
+  var e = S.ext, a = adlSum(), i = iadlSum(), m = modeFinal(), out = [];
+  var modeLabel = {self:'本人', family:'家族（発症前baseline聴取）', staff:'医療者補助', both:'本人＋家族'}[S.mode] || '—';
+  function sec(h, rows, fr){ if(rows.length) out.push({h:h, rows:rows, fr:fr || [0.56, 0.44]}); }
+  function ext(items){
+    return items.filter(function(it){ return e[it.id] != null; })
+                .map(function(it){ return [it.label, optLabel(it.opts, e[it.id])]; });
+  }
+  sec('基本情報', [['研究ID', S.researchId || '未設定'], ['年齢区分', ageLabel()], ['入力者', modeLabel],
+                   ['入力時期（粗化）', quarterStr(new Date())], ['判定モード', MODE_LABEL[m]]]);
+  sec('6問トリアージ', TRIAGE.map(function(t, k){
+    var v = e[t.id], flag = v != null && t.flagOn.indexOf(v) >= 0;
+    return ['Q' + (k + 1) + '　' + t.qs, optLabel(t.opts, v) + (flag ? '　【該当】' : '')];
+  }));
+  sec('ADL（自立 ' + a.sum + ' / 6、聴取 ' + a.answered + ' / 6）',
+    ALL_ADL.filter(function(it){ return S.raw[it.id] != null; }).map(function(it){
+      var v = S.raw[it.id];
+      return [it.label, optLabel(it.opts || OPT3, v) + '　（' + (bin(v) === 1 ? '自立=1' : '介助=0') + '）'];
+    }));
+  sec('IADL（自立 ' + i.sum + ' / 8、聴取 ' + i.answered + ' / 8）',
+    ALL_IADL.filter(function(it){ return S.raw[it.id] != null; }).map(function(it){
+      var v = S.raw[it.id], r = S.iadlReason[it.id];
+      return [it.label, optLabel(it.opts || OPT3I, v) + '　（' + (bin(v) === 1 ? '自立=1' : '介助=0') + '）' +
+              (r ? '　理由：' + optLabel(IADL_REASONS, r) + (r === 'acute' ? '★病勢由来側' : '') : '')];
+    }));
+  sec('栄養・体重', ext(NUT_CORE.concat(NUT_EXT)));
+  sec('服薬・通院', ext(MED_CORE.concat(MED_EXT)));
+  var cog = [['トリアージQ4', optLabel(TRIAGE[3].opts, e.ext_triage_q4)],
+             ['具体的エピソード', COG_MULTI.filter(function(c){ return S.cogMulti[c.id]; }).map(function(c){ return c.t; }).join('、') || 'なし／未聴取']];
+  if(m === 'detail'){
+    if(S.mc.skipped) cog.push(['Mini-Cog', '今回は未実施（医療者判断）']);
+    else if(!S.mc.done) cog.push(['Mini-Cog', '未完了']);
+    else{
+      var mct = mcTotal();
+      cog.push(['語セット／3語再生', S.mc.wordset + '（' + S.mc.words.join('・') + '）／' + S.mc.recall.filter(Boolean).length + ' / 3点']);
+      cog.push(['時計描画', (S.mc.clock == null ? '—' : S.mc.clock + '点') + '（画像は保存されません）']);
+      cog.push(['Mini-Cog合計', mct + ' / 5点　' + (mct <= 2 ? '→ 認知機能低下の可能性あり' : '→ 明らかな異常なし')]);
+    }
+  }
+  sec('認知', cog);
+  sec('生活背景', ext(SOC_CORE.concat(SOC_EXT)));
+  var drf = drfSuspect();
+  var ac = [['トリアージQ6', optLabel(TRIAGE[5].opts, e.ext_triage_q6)]];
+  if(S.acuteSymptoms.length) ac.push(['症状', S.acuteSymptoms.map(function(id){
+    return optLabel(ACUTE_SYMPTOMS.map(function(x){ return {v:x.id, t:x.t}; }), id); }).join('、')]);
+  if(S.acuteTiming) ac.push(['時期', timingLabel()]);
+  ac.push(['病勢由来frailty疑い（自動検出）', drf.length ? '疑いあり：' + drf.join(' ／ ') : '自動検出なし']);
+  sec('最近の急な変化', ac);
+  var al = buildAlerts();
+  sec('アラート（' + al.length + '件）', al.length ? al.map(function(x){ return ['・', x.text]; }) : [['—', '自動抽出されたアラートはありません']], [0.05, 0.95]);
+  return out;
+}
+function buildText(){
+  var sg = sgaCompute(), a = adlSum(), i = iadlSum(), c = S.cirs, drf = drfSuspect();
+  var L = [];
+  L.push('高齢DLBCL 治療前評価（問診アプリ）結果');
+  L.push('旭川赤十字病院 血液腫瘍内科');
+  L.push('研究ID: ' + (S.researchId || '未設定'));
+  L.push('入力時期: ' + quarterStr(new Date()));
+  L.push('年齢区分: ' + ageLabel());
+  L.push('');
+  if(sg.code === 'ok'){
+    L.push('sGA判定（アプリ算出・Merli 2021準拠）: ' + sg.label);
+    sg.rows.forEach(function(x){
+      L.push('  ' + x.name + ': ' + x.val + '（基準 ' + x.basis + '）→ ' + (x.ok ? '満たす' : '満たさない'));
+    });
+    L.push('  ' + sg.rule);
+  }else{
+    L.push('sGA判定: 未確定（' + sg.note + '）');
+    L.push('  ADL 自立項目数: ' + a.sum + ' / 6（聴取 ' + a.answered + '）');
+    L.push('  IADL 自立項目数: ' + i.sum + ' / 8（聴取 ' + i.answered + '）');
+    L.push('  CIRS-G grade 3〜4: ' + (c.g34 == null ? '未入力' : c.g34) + ' ／ grade 2: ' + (c.g2 == null ? '未入力' : c.g2));
+  }
+  L.push(S.sgaPhys == null ? '先生の判定: 未選択' : physLine(sg));
+  L.push('病勢由来frailty疑い（自動検出）: ' + (drf.length ? '疑いあり' : '自動検出なし'));
+  L.push('アプリ版: ' + APP_VERSION);
+  L.push('');
+  L.push('==== 入力内容 ====');
+  detailSections().forEach(function(sc){
+    L.push('');
+    L.push('■ ' + sc.h);
+    sc.rows.forEach(function(r){ L.push('  ' + r[0] + '：' + r[1]); });
+  });
+  L.push('');
+  L.push('※ アプリによる参考判定です。治療可否を自動決定するものではありません。');
+  L.push('※ 氏名・カルテID・生年月日は含まれません。');
+  return L.join('\n');
+}
+
+/* ---- PDF作成（キャンバス描画→JPEG→PDF。外部ライブラリ不要・オフライン可） ---- */
+function rr(cx, x, y, w, h, r){
+  cx.beginPath(); cx.moveTo(x + r, y);
+  cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r);
+  cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath();
+}
+function PdfDoc(){ this.W = 1240; this.H = 1754; this.M = 84; this.pages = []; this.newPage(); }
+PdfDoc.prototype.font = function(size, bold){
+  return (bold ? '700 ' : '400 ') + size + 'px "Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans CJK JP","Noto Sans JP",Meiryo,sans-serif';
+};
+PdfDoc.prototype.newPage = function(){
+  var cv = document.createElement('canvas'); cv.width = this.W; cv.height = this.H;
+  var cx = cv.getContext('2d'); cx.fillStyle = '#ffffff'; cx.fillRect(0, 0, this.W, this.H); cx.textBaseline = 'top';
+  this.cv = cv; this.cx = cx; this.y = this.M; this.pages.push(cv);
+};
+PdfDoc.prototype.ensure = function(h){ if(this.y + h > this.H - this.M - 30) this.newPage(); };
+PdfDoc.prototype.wrap = function(text, size, bold, maxW){
+  var cx = this.cx, out = []; cx.font = this.font(size, bold);
+  String(text).split('\n').forEach(function(seg){
+    var line = '';
+    for(var k = 0; k < seg.length; k++){
+      var ch = seg.charAt(k);
+      if(line && cx.measureText(line + ch).width > maxW){ out.push(line); line = ch; } else line += ch;
+    }
+    out.push(line);
+  });
+  return out;
+};
+PdfDoc.prototype.text = function(text, o){
+  o = o || {};
+  var size = o.size || 26, bold = !!o.bold, x = this.M + (o.indent || 0), maxW = this.W - this.M - x, lh = Math.round(size * 1.45);
+  var lines = this.wrap(text, size, bold, maxW);
+  for(var k = 0; k < lines.length; k++){
+    this.ensure(lh);
+    this.cx.font = this.font(size, bold); this.cx.fillStyle = o.color || '#1a1a1a';
+    this.cx.fillText(lines[k], x, this.y); this.y += lh;
+  }
+  this.y += (o.after == null ? 6 : o.after);
+};
+PdfDoc.prototype.rule = function(color){
+  this.ensure(20); this.cx.fillStyle = color || '#0072B2';
+  this.cx.fillRect(this.M, this.y, this.W - 2 * this.M, 5); this.y += 22;
+};
+PdfDoc.prototype.big = function(word, sub, bg, fg, mark, dashed){
+  var h = 300, x = this.M, w = this.W - 2 * this.M;
+  this.ensure(h + 24);
+  var cx = this.cx, y = this.y;
+  rr(cx, x, y, w, h, 28); cx.fillStyle = bg; cx.fill();
+  if(dashed){ cx.setLineDash([16, 10]); cx.lineWidth = 5; cx.strokeStyle = '#0072B2'; cx.stroke(); cx.setLineDash([]); }
+  cx.fillStyle = fg; cx.textAlign = 'center';
+  if(mark){ cx.font = this.font(44, true); cx.fillText(mark, x + w / 2, y + 16); }
+  cx.font = this.font(word.length > 6 ? 72 : 132, true);
+  cx.fillText(word, x + w / 2, y + (mark ? 62 : 84));
+  var lines = this.wrap(sub, 28, true, w - 90);
+  cx.font = this.font(28, true);
+  for(var k = 0; k < lines.length; k++) cx.fillText(lines[k], x + w / 2, y + h - 30 - (lines.length - k) * 38);
+  cx.textAlign = 'left';
+  this.y += h + 24;
+};
+PdfDoc.prototype.table = function(rows, fr, o){
+  o = o || {};
+  var size = o.size || 24, lh = Math.round(size * 1.4), padX = 14, padY = 10, self = this;
+  var totalW = this.W - 2 * this.M, widths = fr.map(function(f){ return Math.floor(totalW * f); });
+  rows.forEach(function(row, ri){
+    var head = (ri === 0 && o.header);
+    var bolds = row.map(function(c, ci){ return head || (o.bold0 && ci === 0); });
+    var cells = row.map(function(c, ci){ return self.wrap(c, size, bolds[ci], widths[ci] - 2 * padX); });
+    var nl = Math.max.apply(null, cells.map(function(l){ return l.length; }));
+    var h = nl * lh + 2 * padY;
+    self.ensure(h);
+    var cx = self.cx, x = self.M, y = self.y;
+    for(var ci = 0; ci < row.length; ci++){
+      cx.fillStyle = head ? '#eef3f8' : '#ffffff'; cx.fillRect(x, y, widths[ci], h);
+      cx.strokeStyle = '#b5b5b5'; cx.lineWidth = 2; cx.strokeRect(x, y, widths[ci], h);
+      cx.fillStyle = '#1a1a1a'; cx.font = self.font(size, bolds[ci]);
+      for(var li = 0; li < cells[ci].length; li++) cx.fillText(cells[ci][li], x + padX, y + padY + li * lh);
+      x += widths[ci];
+    }
+    self.y += h;
+  });
+  this.y += 18;
+};
+function buildPdfDoc(){
+  var d = new PdfDoc(), sg = sgaCompute(), a = adlSum(), i = iadlSum(), c = S.cirs, drf = drfSuspect();
+  d.text('高齢DLBCL 治療前評価（問診アプリ）結果', {size: 40, bold: true, color: '#0072B2', after: 8});
+  d.rule();
+  d.text('研究ID：' + (S.researchId || '未設定') + '　／　入力時期：' + quarterStr(new Date()) + '　／　年齢区分：' + ageLabel(), {size: 28, bold: true, after: 16});
+  if(sg.code === 'ok'){
+    var col = {fit:['#009E73', '#ffffff', '●'], unfit:['#E69F00', '#1a1a1a', '▲'], frail:['#D55E00', '#ffffff', '■']}[sg.label];
+    var sub = 'アプリ判定（Merli 2021準拠）　' + (sg.older ? '80歳以上' : '80歳未満') + '・' +
+              ((sg.older ? sg.label === 'unfit' : sg.label === 'fit') ? '4基準をすべて満たす' : '満たさない基準あり');
+    d.big(sg.label, sub, col[0], col[1], col[2], false);
+    var rows = [['項目', '今回の値', '基準', '結果']];
+    sg.rows.forEach(function(x){ rows.push([x.name, x.val, x.basis, x.ok ? '✔ 満たす' : '✖ 満たさない']); });
+    d.table(rows, [0.40, 0.17, 0.25, 0.18], {header: true});
+    d.text(sg.rule, {size: 22, color: '#555555', after: 10});
+    if(sg.over14) d.text('⚠ CIRS-Gの合計が14系統を超えています。入力を確認してください。', {size: 24, bold: true, color: '#8a5b00'});
+  }else{
+    d.big((sg.code === 'cirs_missing') ? '判定待ち' : '判定不可', sg.note, '#f5f7fa', '#1a1a1a', '', true);
+  }
+  d.table([['ADL 自立', 'IADL 自立', 'CIRS-G\ngrade 3〜4', 'CIRS-G\ngrade 2'],
+           [a.sum + ' / 6（聴取 ' + a.answered + '）', i.sum + ' / 8（聴取 ' + i.answered + '）',
+            c.g34 == null ? '未入力' : String(c.g34), c.g2 == null ? '未入力' : String(c.g2)]],
+          [0.27, 0.27, 0.26, 0.20], {header: true, size: 26});
+  d.table([['先生の判定（後から選択）', S.sgaPhys == null ? '未選択' : physLine(sg).replace('先生の判定：', '')],
+           ['病勢由来frailty疑い（自動検出）', drf.length ? '疑いあり' : '自動検出なし'],
+           ['アプリ版', APP_VERSION]], [0.42, 0.58], {bold0: true, size: 26});
+  d.text('この結果はアプリによる参考判定であり、治療可否を自動的に決定するものではありません。CFS・病勢由来frailty・本人希望を含め、治療前カンファレンスで最終判断してください。氏名・カルテID・生年月日は含まれません。', {size: 21, color: '#555555'});
+  d.newPage();
+  d.text('入力内容の一覧', {size: 36, bold: true, color: '#0072B2', after: 6});
+  d.rule();
+  detailSections().forEach(function(sc){
+    d.ensure(120);
+    d.text(sc.h, {size: 28, bold: true, color: '#0072B2', after: 6});
+    d.table(sc.rows, sc.fr, {size: 22});
+  });
+  var n = d.pages.length;
+  d.pages.forEach(function(cv, k){
+    var cx = cv.getContext('2d'); cx.fillStyle = '#777777'; cx.font = d.font(20, false); cx.textBaseline = 'top';
+    cx.fillText('旭川赤十字病院 血液腫瘍内科　研究ID ' + (S.researchId || '未設定') + '　' + APP_VERSION + '　（氏名・カルテID・生年月日は含まれません）', d.M, d.H - 62);
+    cx.textAlign = 'right'; cx.fillText((k + 1) + ' / ' + n, d.W - d.M, d.H - 62); cx.textAlign = 'left';
+  });
+  return d;
+}
+function makePdfBlob(cvs){
+  var chunks = [], pos = 0, offs = [], W = cvs[0].width, H = cvs[0].height;
+  function ascii(sx){ var u = new Uint8Array(sx.length); for(var k = 0; k < sx.length; k++) u[k] = sx.charCodeAt(k) & 255; return u; }
+  function add(x){ var b = (typeof x === 'string') ? ascii(x) : x; chunks.push(b); pos += b.length; }
+  function pad10(v){ var t = String(v); while(t.length < 10) t = '0' + t; return t; }
+  var n = cvs.length, objN = 2 + 3 * n, k, kids = [];
+  add('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  offs[1] = pos; add('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  for(k = 0; k < n; k++) kids.push((3 + 3 * k) + ' 0 R');
+  offs[2] = pos; add('2 0 obj\n<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>\nendobj\n');
+  for(k = 0; k < n; k++){
+    var po = 3 + 3 * k, co = 4 + 3 * k, io = 5 + 3 * k;
+    var b64 = cvs[k].toDataURL('image/jpeg', 0.92).split(',')[1], bin = atob(b64), jpg = new Uint8Array(bin.length);
+    for(var q = 0; q < bin.length; q++) jpg[q] = bin.charCodeAt(q);
+    offs[po] = pos; add(po + ' 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ' + io + ' 0 R >> >> /Contents ' + co + ' 0 R >>\nendobj\n');
+    var cs = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+    offs[co] = pos; add(co + ' 0 obj\n<< /Length ' + cs.length + ' >>\nstream\n' + cs + '\nendstream\nendobj\n');
+    offs[io] = pos; add(io + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + W + ' /Height ' + H + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>\nstream\n');
+    add(jpg); add('\nendstream\nendobj\n');
+  }
+  var xr = pos; add('xref\n0 ' + (objN + 1) + '\n0000000000 65535 f \n');
+  for(k = 1; k <= objN; k++) add(pad10(offs[k]) + ' 00000 n \n');
+  add('trailer\n<< /Size ' + (objN + 1) + ' /Root 1 0 R >>\nstartxref\n' + xr + '\n%%EOF\n');
+  return new Blob(chunks, {type: 'application/pdf'});
+}
+function deliverFile(blob, name, type){
+  try{
+    var f = new File([blob], name, {type: type});
+    if(navigator.canShare && navigator.canShare({files: [f]})){
+      navigator.share({files: [f], title: name}).catch(function(){});
+      return 'share';
+    }
+  }catch(e){}
+  var u = URL.createObjectURL(blob), l = document.createElement('a');
+  l.href = u; l.download = name; document.body.appendChild(l); l.click();
+  setTimeout(function(){ URL.revokeObjectURL(u); if(l.parentNode) l.parentNode.removeChild(l); }, 3000);
+  return 'download';
+}
+function savePdf(){
+  cardMsg('<div class="info"><span class="ic">⏳</span>PDFを作成しています…</div>');
+  setTimeout(function(){
+    try{
+      var d = buildPdfDoc(), blob = makePdfBlob(d.pages), name = fileBase() + '.pdf';
+      var how = deliverFile(blob, name, 'application/pdf');
+      cardMsg('<div class="info"><span class="ic">✔️</span>PDFを作成しました（' + d.pages.length + 'ページ／' + esc(name) + '）。' +
+              (how === 'share' ? '共有メニューから保存先や送り先を選んでください。' : 'ダウンロードされました。「ファイル」アプリをご確認ください。') + '</div>');
+    }catch(err){
+      cardMsg('<div class="alert"><span class="ic">⚠️</span>PDFを作成できませんでした：' + esc(String(err)) + '（テキスト保存または印刷をお試しください）</div>');
+    }
+  }, 60);
+}
+function saveText(){
+  var txt = buildText(), name = fileBase() + '.txt';
+  try{
+    deliverFile(new Blob([txt], {type: 'text/plain;charset=utf-8'}), name, 'text/plain');
+    cardMsg('<div class="info"><span class="ic">✔️</span>テキストを作成しました（' + esc(name) + '）。</div>');
+  }catch(e){
+    var w = document.getElementById('rctextwrap'), t = document.getElementById('rctext');
+    if(w && t){ t.value = txt; w.style.display = 'block'; t.focus(); t.select(); }
+  }
+}
+
 /* ---------------- ペイロード（方式B） ---------------- */
 function buildPayload(){
   var p = {
@@ -584,6 +1082,14 @@ function buildPayload(){
   var a = adlSum(), i = iadlSum();
   p.adl_sum = a.sum; p.adl_answered = a.answered;
   p.iadl_sum = i.sum; p.iadl_answered = i.answered;
+  var _sg = sgaCompute();
+  p.cirs_g34 = (S.cirs.g34 == null ? '' : S.cirs.g34);
+  p.cirs_g2  = (S.cirs.g2  == null ? '' : S.cirs.g2);
+  p.sga_app = (_sg.code === 'ok' ? _sg.label : '');
+  p.sga_app_note = (_sg.code === 'ok' ? '' : _sg.code);   // age_missing / adl_iadl_incomplete / cirs_missing
+  p.sga_rule = 'Merli2021_Table1';
+  p.sga_physician = (S.sgaPhys == null ? '' : S.sgaPhys);     // 医療者自身の判定（任意）
+  p.sga_match = physMatch(_sg);                               // 1=一致 / 0=不一致 / ''=比較不可
   p.drf_suspect_auto = drfSuspect().length ? 1 : 0;
   p.ext_staff_memo = S.staffMemo || '';
   p.alerts_auto = buildAlerts().map(function(x){return x.text;}).join(' / ');
@@ -604,7 +1110,7 @@ function sendData(cb){
   try{
     fetch(S.gasUrl, {method:'POST', mode:'no-cors',
       headers:{'Content-Type':'text/plain'}, body: JSON.stringify(payload)})
-    .then(function(){ S.sent = true; cb(true, ''); })
+    .then(function(){ S.sent = true; clearDraft(); cb(true, ''); })
     .catch(function(err){ cb(false, String(err)); });
   }catch(e){ cb(false, String(e)); }
 }
@@ -652,9 +1158,7 @@ var RENDERERS = {
       '</select>' +
       '<label class="fl">送信先GAS URL（方式B。空欄なら保存なしで動作）</label>' +
       '<input type="url" id="gurl" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec" value="' + esc(S.gasUrl) + '">' +
-      '<label class="fl">サマリー閲覧コード（医療者画面のロック用）</label>' +
-      '<input type="password" id="scode" maxlength="8" autocomplete="off" value="' + esc(S.staffCode) + '">' +
-      '<button class="btn primary" onclick="setupDone()">開始画面へすすむ</button>' +
+            '<button class="btn primary" onclick="setupDone()">開始画面へすすむ</button>' +
       '<p class="affil">旭川赤十字病院 血液腫瘍内科　高齢DLBCL治療前評価【トリアージ版】　' + APP_VERSION + '</p>';
   },
 
@@ -843,7 +1347,11 @@ var RENDERERS = {
       '<p class="qhelp" style="font-size:20px;">入力いただいた内容は、医師・看護師が確認し、<br>' +
       'あなたに合った治療の進め方を、一緒に考えるために使います。<br>端末を医療スタッフへお返しください。</p>' +
       '</div>' +
-      '<div class="footer-nav"><button class="linkbtn" onclick="openSummary()">医療者用サマリー（スタッフのみ）</button></div>' +
+      '<div class="staffbox">' +
+        '<p class="lbl">🩺 医療スタッフの方へ ― 入力の最後に必ず押してください</p>' +
+        '<button class="btn primary" onclick="openSummary()">医療者用サマリーを開く</button>' +
+        '<p class="note">sGA判定の確認・CIRS-Gの入力・送信・PDF保存は、この先の画面で行います。<br>患者さん・ご家族の方は押さずに、端末を医療スタッフへお返しください。</p>' +
+      '</div>' +
       '<p class="affil">旭川赤十字病院 血液腫瘍内科</p>';
   },
 
@@ -881,6 +1389,8 @@ var RENDERERS = {
 
     var html = header('医療者用サマリー') +
       '<div class="warnbox">⚕️ この画面は医療者専用です。患者・家族には表示しないでください。</div>' +
+
+      '<div id="sgapanel">' + sgaPanelHtml() + '</div>' +
 
       '<div class="spanel"><h3>基本情報</h3>' +
       '<table class="sm">' +
@@ -964,7 +1474,8 @@ var RENDERERS = {
       '<table class="sm">' +
       '<tr><td>ADL合計（2値）</td><td><b>' + a.sum + ' / ' + a.answered + '聴取分</b>' + (a.answered<6?'（全6項目でsGA確定）':'') + '</td></tr>' +
       '<tr><td>IADL合計（2値）</td><td><b>' + i.sum + ' / ' + i.answered + '聴取分</b>' + (i.answered<8?'（全8項目でsGA確定）':'') + '</td></tr>' +
-      '<tr><td>年齢・CIRS-G・CFS</td><td>医療者がsGAアプリで入力（本アプリでは扱わない）</td></tr>' +
+      '<tr><td>CIRS-G</td><td>画面上部のsGA欄に入力（判定に使用）</td></tr>' +
+      '<tr><td>CFS</td><td>カルテに記載（本アプリでは扱わない）</td></tr>' +
       '<tr><td>病勢由来frailtyフラグ</td><td>' + (drf.length?'<b>疑いあり</b>':'自動検出なし') + '</td></tr>' +
       '</table></div>' +
 
@@ -998,7 +1509,39 @@ function render(){
   S.timing.lastKey = st.sec || st.kind;   // choice画面はセクション名、特殊画面はkindで集計
   S.timing.lastMs = _now;
   RENDERERS[st.kind](st);
+  saveDraft();
 }
+
+/* ---------------- 途中回答の自動保存（v1.5） ----------------
+   端末内（localStorage）にのみ一時保存。氏名等は扱わない（研究IDと回答のみ）。
+   送信成功・「新しい入力を開始」・24時間経過で自動消去。 */
+function saveDraft(){
+  try{
+    if(S.sent || !S.researchId || S.idx < 2){ return; }
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({t:Date.now(), v:APP_VERSION, S:S}));
+  }catch(e){}
+}
+function clearDraft(){ try{ localStorage.removeItem(DRAFT_KEY); }catch(e){} }
+function tryRestoreDraft(){
+  var d = null;
+  try{ d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); }catch(e){ d = null; }
+  if(!d || !d.S){ return false; }
+  if(Date.now() - (d.t||0) > DRAFT_TTL_MS || d.S.sent){ clearDraft(); return false; }
+  var when = new Date(d.t);
+  var hm = when.getHours() + ':' + ('0' + when.getMinutes()).slice(-2);
+  if(!confirm('途中の回答が残っています（研究ID：' + (d.S.researchId||'—') + '、' + hm + ' 保存）。\n\n続きから再開しますか？\n「キャンセル」を押すと、この回答を消去して新しく始めます。')){
+    clearDraft(); return false;
+  }
+  var gas = S.gasUrl;
+  S = d.S;
+  if(!S.gasUrl) S.gasUrl = gas;
+  S.timing = S.timing || {startMs:null, lastMs:null, lastKey:null, perSec:{}};
+  S.timing.lastMs = null; S.timing.lastKey = null;
+  if(S.idx >= FLOW.length) S.idx = FLOW.length - 1;
+  return true;
+}
+document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'hidden') saveDraft(); });
+window.addEventListener('pagehide', saveDraft);
 
 /* ---------------- イベントハンドラ ---------------- */
 function setupDone(){
@@ -1010,8 +1553,6 @@ function setupDone(){
   S.ageBand = ab;
   S.modeOverride = document.getElementById('movr').value;
   S.gasUrl = document.getElementById('gurl').value.trim();
-  var sc = document.getElementById('scode').value.trim();
-  if(sc) S.staffCode = sc;
   saveSettings();
   // ② 問診開始＝設定完了の時点から計測開始（設定作業の時間は含めない）
   S.timing = {startMs:Date.now(), lastMs:null, lastKey:null, perSec:{}};
@@ -1134,16 +1675,17 @@ function clockDone(){
 /* --- 完了・サマリー・送信 --- */
 function finishInput(){ next(); }
 function openSummary(){
-  var code = prompt('医療者用サマリーを表示します。閲覧コードを入力してください。');
-  if(code === null) return;
-  if(code === S.staffCode){ next(); }
-  else alert('コードが違います。');
+  /* v1.5：閲覧コードを廃止。患者さんが誤って開かないよう、確認を1回だけはさむ */
+  if(!confirm('医療スタッフ用の画面を開きます。\n\n患者さん・ご家族の方は「キャンセル」を押して、端末を医療スタッフへお返しください。')) return;
+  next();
 }
 function togglePayload(){
   var b = document.getElementById('payloadbox');
   b.style.display = (b.style.display==='none') ? 'block' : 'none';
 }
 function doSend(){
+  if(sgaCompute().code === 'cirs_missing' &&
+     !confirm('CIRS-Gが未入力のまま送信します。\nsGA判定は空欄で保存され、送信後はCIRS-Gを入力できません。\n送信しますか？')) return;
   var m = document.getElementById('sendmsg');
   m.innerHTML = '<div class="info"><span class="ic">⏳</span>送信中…</div>';
   sendData(function(ok, err){
@@ -1164,11 +1706,14 @@ function restartAll(){
     acuteSymptoms:[], acuteTiming:null,
     mc:{skipped:false, wordset:null, words:[], recall:[false,false,false], clock:null, redoUsed:false, done:false},
     staffMemo:'', idx:0, hist:[], sent:false,
-    timing:{startMs:null, lastMs:null, lastKey:null, perSec:{}}};
+    timing:{startMs:null, lastMs:null, lastKey:null, perSec:{}},
+    cirs:{g34:null, g2:null}, sgaPhys:null};
   document.body.classList.remove('noanim');
+  clearDraft();
   render();
 }
 
+tryRestoreDraft();
 render();
 </script>
 
